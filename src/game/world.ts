@@ -4,6 +4,7 @@
 
 import { loadTrees, type TreeData } from "../lib/loadTrees";
 import { decodeChunk, type Chunk } from "./worldFormat";
+import { perf, S } from "./perf";
 
 /** Side of a streaming chunk in meters — must match scripts/lib/regions.mjs. */
 export const CHUNK_SIZE = 250;
@@ -19,7 +20,7 @@ const MAX_INFLIGHT = 6;
 const PREFETCH = 300; // m around the view that gets loaded (covers ground tiles + shadows)
 /** Chunks this far outside the view are still returned: their buildings and
  * trees extend beyond the chunk (unclipped footprints, raised roofs). */
-const OBJECT_MARGIN = 60;
+export const OBJECT_MARGIN = 60;
 
 export function chunkOf(v: number): number {
   return Math.floor(v / CHUNK_SIZE);
@@ -173,7 +174,10 @@ export class World {
       })
       .then((buf) => {
         if (this.destroyed) return;
+        const t0 = performance.now();
         this.loaded.set(key, { chunk: decodeChunk(buf, cx, cy, CHUNK_SIZE, this.index!.names), used: this.frame });
+        perf.add(S.decode, performance.now() - t0);
+        perf.n.decodes++;
       })
       .catch((e) => {
         console.error(e);

@@ -43,10 +43,25 @@ scripts only when inputs or the pipeline change.
   render; the HUD reads `src/game/store.ts`, throttled to ~4 Hz. Never drive
   per-frame state through React.
 - **Rendering layers** (`src/game/render/`): ground features + building
-  shadows are rasterized into cached 512 px tiles per √2 zoom bucket
-  (`groundCache.ts`); labels; then one y-sorted pass of buildings, trees and
-  the player (`scene.ts`, sort key = south-most ground y). A tile painted while
-  a needed chunk was still loading is marked incomplete and re-rendered.
+  shadows are rasterized into cached 512 px tiles per √2 zoom bucket and
+  snapshotted as ImageBitmaps (`groundCache.ts`); labels; then one y-sorted
+  pass of buildings, trees, lamps and road users (`scene.ts`, sort key =
+  south-most ground y). A tile painted while a needed chunk was still loading
+  is marked incomplete and re-rendered.
+- **Two canvases, two pixel ratios**: the world canvas renders at
+  `WORLD_MAX_DPR` (1; `game.ts`), the player on its own small canvas
+  (`playerLayer.ts`, `canvas.game-player` in `App.tsx`) at up to `MAX_DPR` (2),
+  moved by a CSS transform and always on top of the world. The player still
+  takes part in the scene sort (things in front of it turn see-through) and
+  gets its own night tint, since the light map doesn't reach its layer.
+- **Simplified buildings when zoomed out** (`buildingBlocks.ts`): below
+  `SIMPLE_MAX_SCALE` (5 px/m, where windows start) touching buildings (corners
+  within 0.5 m) merge into blocks with one area-weighted mean height, wall and
+  roof colour, no windows or outlines. Blocks are baked into the ground tiles
+  back to front (tile key includes the with-buildings flag), so the scene pass
+  draws no buildings there — trees and road users draw on top of them. At
+  night the block silhouettes go into the light map. Debug key 2 keeps the
+  detailed buildings at every zoom.
 - **Oblique buildings** (`buildings.ts`): "up the screen by h" is done as
   "north by h × HEIGHT_FACTOR" in chunk-local meters, so walls/roofs are plain
   Path2Ds drawn with the chunk transform. This relies on building rings being
@@ -64,7 +79,8 @@ scripts only when inputs or the pipeline change.
   (canals are crossed at real bridges), then buildings (incl. neighbours'
   footprints) blocked; trunks are circles. Axis-separated sub-steps give wall
   sliding; a player already inside an obstacle moves freely until clear.
-  G shows the masks in red.
+  Outside the built region (`world.covers`) counts as blocked: the map ends
+  there.
 - **Pointer input** (`game.ts`): tap = select tree, drag = floating joystick
   (writes `input.stick`, analog), two pointers = pinch zoom. Mouse drag also
   drives the joystick.
@@ -75,6 +91,11 @@ scripts only when inputs or the pipeline change.
   details (only once `details.json` has loaded — `peekDetails`). Keys: `/`
   search, M map, H help (first visit shows it once, localStorage), G debug.
   Game key handlers must ignore keys typed into inputs (`isTyping`).
+- **Debug overlay (G)**: chunk grid plus a profiler panel (`src/game/perf.ts`):
+  per-frame main-thread ms per section, object counts, a frame-time graph,
+  and A/B experiment keys while G is on (1 = world at full pixel ratio,
+  2 = detailed buildings at every zoom). Canvas calls are timed as
+  issued; a frame interval well above the CPU sum means GPU/compositor load.
 - Teleports (search, map click, hash) set `settle`: once the chunk is loaded
   the player is moved to the nearest free spot (`collision.findFree`).
 - Walk/bike mode and day/night live in the `controls` store (`store.ts`,
@@ -123,7 +144,7 @@ screenshots. Position via hash `#p=<x>/<y>/<px-per-m>`; a `hashchange`
 teleports, so no reload is needed. Useful spots: `#p=233880/581960/9`
 (Grote Markt, spawn), `#p=233050/582520/4` (Noorderplantsoen),
 `#p=233900/582000/2` (whole Diepenring; use a big viewport). Press G for the
-chunk grid + collision masks, F to toggle the bike. Touch gestures: use a CDP
+chunk grid + profiler panel, F to toggle the bike. Touch gestures: use a CDP
 session (`Input.dispatchTouchEvent`); a `touchMove` > 10 px from the start is a
 joystick drag. Click `.wl-btn-play` first to get past the
 welcome screen. Check: map renders, trees align with streets, no console errors.

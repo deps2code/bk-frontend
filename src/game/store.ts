@@ -1,6 +1,8 @@
 // Tiny pub/sub store bridging the game loop and the React HUD. The loop
 // writes at a throttled rate (a few Hz); React reads via useSyncExternalStore.
 
+import type { PerfSummary } from "./perf";
+
 type Listener = () => void;
 
 export interface Store<T> {
@@ -44,12 +46,23 @@ export interface HudState {
   buurt: string | null;
   /** Debug overlay on (G): grid, collision masks, debug panel. */
   debug: boolean;
+  /** Frame profile for the debug panel (null while the overlay is off). */
+  perf: DebugPerf | null;
+}
+
+export interface DebugPerf extends PerfSummary {
+  /** Main canvas size in device px, and the device pixel ratio used. */
+  canvasW: number;
+  canvasH: number;
+  dpr: number;
+  /** State of each debug experiment, in key order (1–6). */
+  experiments: boolean[];
 }
 
 export const hud = createStore<HudState>({
   fps: 0, x: 0, y: 0, chunkX: 0, chunkY: 0, scale: 0,
   loading: true, error: null, chunksLoaded: 0, treesDrawn: 0,
-  street: null, buurt: null, debug: false,
+  street: null, buurt: null, debug: false, perf: null,
 });
 
 export type Mode = "walk" | "bike";

@@ -185,3 +185,11 @@ at 390×844 with touch).
 Multiplayer, missions, scores, sound. All of these can be added later on
 top of the same world data. (Day/night and a little ambient traffic — cars,
 pedestrians, cyclists — have since been added; see CLAUDE.md.)
+
+## Ideas for later
+
+- **Animated teleport**: when jumping to another place (search result, map
+  click), animate the player travelling there instead of cutting — e.g. zoom
+  out, pan along the route at speed, zoom back in — so the jump reads as a
+  journey through the city. Chunks along the path need prefetching (or a
+  minimap-style fly-over while they load).

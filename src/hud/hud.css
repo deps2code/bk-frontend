@@ -26,6 +26,16 @@ html, body, #root { height: 100%; margin: 0; overflow: hidden; background: #e4dc
   height: 100%;
   touch-action: none;
 }
+/* the player's own crisp layer, positioned by the game (playerLayer.ts) */
+.game > canvas.game-player {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+  will-change: transform;
+}
 
 .hud-panel {
   position: absolute;
@@ -46,6 +56,17 @@ html, body, #root { height: 100%; margin: 0; overflow: hidden; background: #e4dc
   color: var(--hud-muted);
 }
 .hud-fps { color: var(--hud-accent); font-weight: 700; font-size: 14px; }
+.hud-perf { margin-top: 6px; width: 240px; }
+.hud-perf-graph { display: block; width: 240px; height: 60px; border-radius: 4px; margin-bottom: 4px; }
+.hud-perf-warn { color: #ff8a7a; font-weight: 600; }
+.hud-perf-table { border-collapse: collapse; margin: 2px 0 4px; }
+.hud-perf-table th { font-weight: 500; text-align: right; padding: 0; }
+.hud-perf-table td { padding: 0 0 0 10px; text-align: right; }
+.hud-perf-table td:first-child { padding-left: 0; text-align: left; }
+.hud-perf-head { margin-top: 4px; color: var(--hud-ink); font-weight: 600; }
+.hud-perf-on { color: var(--hud-accent); }
+.hud-perf kbd { font: inherit; font-weight: 700; display: inline-block; min-width: 1.2em; text-align: center; }
+.hud-perf-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
 
 .hud-status {
   top: 50%;

@@ -1,8 +1,11 @@
-// The y-sorted object pass: buildings, trees and the player drawn back to
-// front by their south-most ground point (larger RD y = further north =
-// further back). A building or tree crown drawn after the player that
-// covers them turns see-through, so the player is never lost behind it.
-// Returns the screen-space hit shapes of the drawn trees for picking.
+// The y-sorted object pass: buildings (unless zoomed out, where simplified
+// blocks are baked into the ground tiles — buildingBlocks.ts), trees, lamps
+// and road users drawn back to front
+// by their south-most ground point (larger RD y = further north = further
+// back). The player itself is drawn on its own crisp layer on top
+// (playerLayer.ts) but still takes part in the sort: a building or tree
+// crown in front of the player turns see-through. Returns the screen-space
+// hit shapes of the drawn trees for picking.
 
 import type { Camera } from "../camera";
 import type { Building, Chunk } from "../worldFormat";
@@ -10,18 +13,19 @@ import type { TreeData } from "../../lib/loadTrees";
 import type { Agent } from "../traffic";
 import { CAR_LEN } from "../traffic";
 import { agentSortY, CAR_Z, carBoost, drawAgent, drawLamp, LAMP_HEAD_Z, LAMP_MIN_SCALE } from "./agents";
-import { drawBuilding, hidesPlayer, roofLift } from "./buildings";
+import { WINDOW_MIN_SCALE, drawBuilding, hidesPlayer, roofLift } from "./buildings";
+import { blocksOf } from "./buildingBlocks";
 import { HEIGHT_FACTOR } from "./geometry";
 import type { Night } from "./night";
 import { crownRadius } from "./geometry";
-import { drawPlayer, playerHeightPx, type PlayerView } from "./sprites";
+import { playerHeightPx } from "./sprites";
+import { perf } from "../perf";
 import { crownCoversPlayer, drawSelection, drawTree, layoutTree, treeLift, type TreeHit } from "./trees";
 
 const SEE_THROUGH = 0.42;
 const TREE_SEE_THROUGH = 0.5;
 
 const BUILDING = 0, TREE = 1, LAMP = 2, AGENT = 3, PLAYER = 4;
-const WINDOW_MIN_SCALE = 5; // as in buildings.ts
 interface Item {
   /** Sort key: south-most ground y, RD meters. */
   y: number;
@@ -44,13 +48,14 @@ export interface SceneExtras {
   lamps: number[];
   /** Light map, when night mode is (fading) on. */
   night: Night | null;
+  /** Draw buildings in this pass; false when they are baked into the ground tiles. */
+  buildings: boolean;
 }
 
-export interface ScenePlayer extends PlayerView {
+export interface ScenePlayer {
   /** Interpolated world position, RD meters. */
   x: number;
   y: number;
-  name: string;
 }
 
 // reused across frames to avoid per-frame allocation of hit records
@@ -74,7 +79,7 @@ export function drawScene(
   const s = cam.scale;
 
   for (const c of chunks) {
-    for (const bd of c.buildings) {
+    if (extras.buildings) for (const bd of c.buildings) {
       // a building's silhouette reaches `lift` m north of its footprint
       if (c.ox + bd.maxX < b.minX || c.ox + bd.minX > b.maxX) continue;
       if (c.oy + bd.maxY + roofLift(bd) < b.minY || c.oy + bd.minY > b.maxY) continue;
@@ -104,12 +109,22 @@ export function drawScene(
     if (night) night.glow(cam.sx(x), cam.sy(y), 11 * s, "lamp", 0.5);
     if (showPoles) items.push({ y, type: LAMP, x });
   }
+  if (night && !extras.buildings) {
+    // baked buildings still hide the lamp light behind them
+    for (const c of chunks) {
+      for (const bk of blocksOf(c)) {
+        if (c.ox + bk.maxX < b.minX || c.ox + bk.minX > b.maxX || c.oy + bk.maxY < b.minY || c.oy + bk.minY > b.maxY) continue;
+        night.block(cam, c, bk);
+      }
+    }
+  }
   if (night) {
     // a little light around the player, so you're never lost in the dark
     night.glow(cam.sx(player.x), cam.sy(player.y), 9 * s, "white", 0.35);
   }
   items.push({ y: player.y, type: PLAYER });
   items.sort((a, z) => z.y - a.y || a.type - z.type);
+  perf.n.items = items.length;
 
   const playerH = playerHeightPx(cam.scale);
   const psx = cam.sx(player.x), psy = cam.sy(player.y);
@@ -118,6 +133,7 @@ export function drawScene(
   for (const it of items) {
     if (it.type === BUILDING) {
       const c = it.chunk!, bd = it.building!;
+      perf.n.buildings++;
       const hides = afterPlayer && hidesPlayer(bd, player.x - c.ox, player.y - c.oy, playerH / cam.scale);
       drawBuilding(ctx, cam, dpr, c, bd, hides ? SEE_THROUGH : 1);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -131,18 +147,20 @@ export function drawScene(
       drawTree(ctx, cam, trees!, hit, covers ? TREE_SEE_THROUGH : 1);
       if (night && !covers) night.crown(hit.cx, hit.cy, hit.r);
     } else if (it.type === LAMP) {
+      perf.n.lamps++;
       drawLamp(ctx, cam, it.x!, it.y, level);
       if (night) night.glow(cam.sx(it.x!), cam.sy(it.y) - LAMP_HEAD_Z * HEIGHT_FACTOR * s, Math.max(6, 1.8 * s), "lamp", 0.9);
     } else if (it.type === AGENT) {
       const a = it.agent!;
+      perf.n.agents++;
       drawAgent(ctx, cam, a, it.x!, it.ay!, level);
       if (night && a.kind === "car") carLights(night, cam, a, it.x!, it.ay!);
     } else {
-      drawPlayer(ctx, psx, psy, cam.scale, player, player.name);
-      afterPlayer = true;
+      afterPlayer = true; // the player itself is drawn on its own layer
     }
   }
   hits.length = n;
+  perf.n.trees = n;
   return hits;
 }
 

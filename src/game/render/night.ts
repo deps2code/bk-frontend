@@ -9,6 +9,7 @@
 import { setChunkTransform, type Camera } from "../camera";
 import type { Building, Chunk } from "../worldFormat";
 import { buildingSilhouette } from "./buildings";
+import type { Block } from "./buildingBlocks";
 
 const AMBIENT: [number, number, number] = [62, 74, 132];
 const WINDOW_GLOW = "#ffe9b8";
@@ -99,6 +100,15 @@ export class Night {
       g.fill(sil.windowsLit);
     }
     g.globalAlpha = 1;
+  }
+
+  /** A simplified building block (zoomed out) hides the light behind it. */
+  block(cam: Camera, c: Chunk, b: Block) {
+    const g = this.ctx;
+    setChunkTransform(g, cam, this.dpr, c.ox, c.oy);
+    g.fillStyle = this.ambient;
+    for (const p of b.walls) if (p) g.fill(p);
+    g.fill(b.roof);
   }
 
   /** A tree crown (screen circle, CSS px) mostly hides the light behind it. */

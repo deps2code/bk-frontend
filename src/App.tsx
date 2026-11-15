@@ -7,6 +7,7 @@ import { useT } from "./lib/i18n";
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const playerRef = useRef<HTMLCanvasElement>(null);
   const [game, setGame] = useState<Game | null>(null);
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -16,7 +17,7 @@ export default function App() {
   // until the player chooses to play.
   useEffect(() => {
     try {
-      const g = startGame(canvasRef.current!, { controls: false });
+      const g = startGame(canvasRef.current!, playerRef.current!, { controls: false });
       setGame(g);
       return () => {
         g.destroy();
@@ -38,6 +39,7 @@ export default function App() {
   return (
     <div className="game">
       <canvas ref={canvasRef} tabIndex={-1} aria-label={T.canvasLabel} />
+      <canvas ref={playerRef} className="game-player" aria-hidden />
       {error ? (
         <div className="hud-panel hud-status hud-error">{T.errorPrefix} {error}</div>
       ) : playing ? (

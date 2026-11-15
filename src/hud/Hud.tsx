@@ -1,6 +1,7 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Game } from "../game/game";
-import { controls, hud, type Mode } from "../game/store";
+import { LONG_MS, SECTION_COLORS } from "../game/perf";
+import { controls, hud, type DebugPerf, type Mode } from "../game/store";
 import { FullMap, Minimap } from "./Maps";
 import { Help, helpSeen, markHelpSeen } from "./Help";
 import { Search } from "./Search";
@@ -51,6 +52,7 @@ export function Hud({ game }: { game: Game | null }) {
           <div>
             {s.chunksLoaded} chunks · {s.treesDrawn} {T.debugTrees}
           </div>
+          {game && <PerfPanel game={game} perf={s.perf} />}
         </div>
       )}
       {s.loading && <div className="hud-panel hud-status">{T.loadingWorld}</div>}
@@ -142,5 +144,74 @@ function ModeButton(props: { mode: Mode; current: Mode; label: string; icon: str
       </svg>
       {props.label}
     </button>
+  );
+}
+
+/** Frame profile in the debug panel: graph (painted by the game), per-section times, counts. */
+function PerfPanel({ game, perf }: { game: Game; perf: DebugPerf | null }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const T = useT();
+  useEffect(() => {
+    game.setPerfCanvas(ref.current);
+    return () => game.setPerfCanvas(null);
+  }, [game]);
+  const ms = (v: number) => v.toFixed(1);
+  return (
+    <div className="hud-perf">
+      <canvas ref={ref} className="hud-perf-graph" aria-hidden />
+      {perf && (
+        <>
+          <div>
+            {T.debugFrame} {ms(perf.frameAvg)} / {ms(perf.frameMax)} · {T.debugCpu} {ms(perf.cpuAvg)} /{" "}
+            {ms(perf.cpuMax)}
+          </div>
+          <div className={perf.long > 0 ? "hud-perf-warn" : undefined}>{T.debugSlow(perf.long, LONG_MS)}</div>
+          <table className="hud-perf-table">
+            <thead>
+              <tr>
+                <th />
+                <th colSpan={2}>{T.debugAvgMax}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {T.debugSections.map((name, i) => (
+                <tr key={i}>
+                  <td>
+                    <span className="hud-perf-swatch" style={{ background: SECTION_COLORS[i] }} />
+                    {name}
+                  </td>
+                  <td>{ms(perf.avg[i])}</td>
+                  <td>{ms(perf.max[i])}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div>
+            {perf.counts.items} {T.debugItems}: {perf.counts.buildings} {T.debugBuildings} · {perf.counts.trees}{" "}
+            {T.debugTrees}
+          </div>
+          {perf.counts.bakedBuildings > 0 && <div>{T.debugBaked}</div>}
+          <div>
+            {perf.counts.agents} {T.debugAgents} · {perf.counts.lamps} {T.debugLamps}
+          </div>
+          <div>
+            {perf.counts.tilesDrawn} {T.debugTiles} · {Math.round(perf.tilesPerSec)} {T.debugTilesRendered} ·{" "}
+            {perf.counts.tilesCached} {T.debugCached}
+          </div>
+          <div>
+            {perf.decodesPerSec.toFixed(1)} {T.debugDecodes}
+          </div>
+          <div>
+            {perf.canvasW}×{perf.canvasH} @ {perf.dpr}x
+          </div>
+          <div className="hud-perf-head">{T.debugExperimentsTitle}</div>
+          {T.debugExperiments.map((label, i) => (
+            <div key={i} className={perf.experiments[i] ? "hud-perf-on" : undefined}>
+              <kbd>{i + 1}</kbd> {perf.experiments[i] ? "●" : "○"} {label}
+            </div>
+          ))}
+        </>
+      )}
+    </div>
   );
 }

@@ -1,4 +1,5 @@
-// Game wiring: canvas sizing (DPR capped at 2), input, player, camera, the
+// Game wiring: canvas sizing (world at WORLD_MAX_DPR, the player layer at up
+// to MAX_DPR), input, player, camera, the
 // fixed-step loop, wheel zoom, HUD updates and the `#p=x/y[/scale]` URL hash.
 
 import { Camera } from "./camera";
@@ -14,14 +15,24 @@ import { drawLabels } from "./render/labels";
 import { drawStick, type StickView } from "./render/joystick";
 import { LAMP_MIN_SCALE, lampsOf } from "./render/agents";
 import { Night } from "./render/night";
+import { EXPERIMENTS, experiments, perf, S } from "./perf";
 import { drawScene } from "./render/scene";
+import { SIMPLE_MAX_SCALE } from "./render/buildingBlocks";
+import { PlayerLayer } from "./render/playerLayer";
 import { Traffic } from "./traffic";
 import { hitsTree, type TreeHit } from "./render/trees";
 import { controls, hud, selection } from "./store";
 import { SPAWN, World, chunkOf } from "./world";
 import { t } from "../lib/i18n";
 
+/** Pixel ratio cap of the player layer (and of the world with debug key 1). */
 const MAX_DPR = 2;
+/**
+ * Pixel ratio cap of the world canvas. 1 halves the pixels per axis on
+ * high-DPI screens (a quarter of the fill work); the player stays crisp on its
+ * own layer. Debug key 1 switches the world to MAX_DPR at runtime.
+ */
+const WORLD_MAX_DPR = 1;
 /** Joystick knob travel and the drag distance that turns a tap into a drag (CSS px). */
 const STICK_RADIUS = 56;
 const DRAG_START = 10;
@@ -40,12 +51,18 @@ export interface Game {
   /** Canvases the game paints the minimap / full map into (null = none). */
   setMinimapCanvas(c: HTMLCanvasElement | null): void;
   setMapCanvas(c: HTMLCanvasElement | null): void;
+  /** Canvas the game paints the debug frame-time graph into (null = none). */
+  setPerfCanvas(c: HTMLCanvasElement | null): void;
   /** World position under a point (CSS px) of the full map canvas. */
   mapToWorld(px: number, py: number): { x: number; y: number } | null;
   destroy(): void;
 }
 
-export function startGame(canvas: HTMLCanvasElement, opts: { controls?: boolean } = {}): Game {
+export function startGame(
+  canvas: HTMLCanvasElement,
+  playerCanvas: HTMLCanvasElement,
+  opts: { controls?: boolean } = {},
+): Game {
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) throw new Error("Canvas 2D wordt niet ondersteund");
 
@@ -60,6 +77,7 @@ export function startGame(canvas: HTMLCanvasElement, opts: { controls?: boolean 
     .then(() => hud.set({ loading: false }))
     .catch((e) => hud.set({ loading: false, error: e instanceof Error ? e.message : String(e) }));
   const ground = new GroundCache();
+  const playerLayer = new PlayerLayer(playerCanvas);
   const collision = new Collision(world);
   const traffic = new Traffic(world);
   const night = new Night();
@@ -70,7 +88,7 @@ export function startGame(canvas: HTMLCanvasElement, opts: { controls?: boolean 
 
   let dpr = 1;
   const resize = () => {
-    dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+    dpr = Math.min(window.devicePixelRatio || 1, experiments.worldFullDpr ? MAX_DPR : WORLD_MAX_DPR);
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     canvas.width = Math.round(w * dpr);
@@ -230,6 +248,13 @@ export function startGame(canvas: HTMLCanvasElement, opts: { controls?: boolean 
       debugGrid = !debugGrid;
       hud.set({ debug: debugGrid });
     }
+    // debug experiments: Digit1.. while the overlay is on
+    const n = debugGrid && /^Digit[1-9]$/.test(e.code) ? Number(e.code[5]) - 1 : -1;
+    const exp = EXPERIMENTS[n];
+    if (exp) {
+      experiments[exp] = !experiments[exp];
+      if (exp === "worldFullDpr") resize();
+    }
     if (e.code === "KeyF") controls.set({ mode: controls.get().mode === "bike" ? "walk" : "bike" });
     if (e.code === "KeyN") controls.set({ night: !controls.get().night });
     if (e.code === "KeyE") select(nearestTree(12));
@@ -244,6 +269,7 @@ export function startGame(canvas: HTMLCanvasElement, opts: { controls?: boolean 
   let lastHash = "";
 
   const update = (dt: number) => {
+    const t0 = performance.now();
     if (settle && collision.ready(player.x, player.y)) {
       settle = false;
       const free = collision.findFree(player.x, player.y, RADIUS[controls.get().mode]);
@@ -251,11 +277,13 @@ export function startGame(canvas: HTMLCanvasElement, opts: { controls?: boolean 
     }
     player.update(dt, input, controls.get().mode, collision);
     if (world.ready) traffic.update(dt, player.x, player.y, camera.bounds());
+    perf.add(S.update, performance.now() - t0);
   };
 
   const minimap = new Minimap();
   let miniCanvas: HTMLCanvasElement | null = null;
   let mapCanvas: HTMLCanvasElement | null = null;
+  let perfCanvas: HTMLCanvasElement | null = null;
   let placeTimer = PLACE_INTERVAL;
 
   /** Street (nearest named road) and buurt (from the nearest tree's details). */
@@ -273,6 +301,7 @@ export function startGame(canvas: HTMLCanvasElement, opts: { controls?: boolean 
   };
 
   const render = (alpha: number, frameDt: number) => {
+    perf.mark();
     const px = player.prevX + (player.x - player.prevX) * alpha;
     const py = player.prevY + (player.y - player.prevY) * alpha;
     camera.follow(px, py, frameDt);
@@ -280,45 +309,62 @@ export function startGame(canvas: HTMLCanvasElement, opts: { controls?: boolean 
     const view = camera.bounds();
     const chunks = world.visible(view);
     night.update(controls.get().night, frameDt);
+    perf.lap(S.rest);
     if (night.active) night.begin(canvas.width, canvas.height, dpr);
-    ground.draw(ctx, camera, dpr, world);
+    perf.lap(S.night);
+    const bakeBuildings = !experiments.detailedBuildings && camera.scale < SIMPLE_MAX_SCALE;
+    perf.n.bakedBuildings = bakeBuildings ? 1 : 0;
+    ground.draw(ctx, camera, dpr, world, bakeBuildings); // reports tiles + ground itself
+    perf.mark();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawLabels(ctx, camera, chunks);
+    perf.lap(S.labels);
     treeHits = drawScene(
       ctx,
       camera,
       dpr,
       chunks,
       world.trees,
-      {
-        x: px,
-        y: py,
-        name: t().you,
-        mode: player.mode,
-        facing: player.facing,
-        phase: player.phase,
-        moving: player.moving,
-      },
+      { x: px, y: py },
       selection.get().tree?.index ?? null,
       performance.now() / 1000,
-      { agents: traffic.agents, alpha, lamps: lampsInView(chunks, view), night: night.active ? night : null },
+      {
+        agents: traffic.agents,
+        alpha,
+        lamps: lampsInView(chunks, view),
+        night: night.active ? night : null,
+        buildings: !bakeBuildings,
+      },
     );
+    playerLayer.draw(
+      camera.sx(px),
+      camera.sy(py),
+      camera.scale,
+      { mode: player.mode, facing: player.facing, phase: player.phase, moving: player.moving },
+      t().you,
+      MAX_DPR,
+      night.level,
+    );
+    perf.lap(S.scene);
     if (night.active) night.apply(ctx);
-    if (debugGrid) {
-      drawDebugGrid(ctx, camera);
-      collision.drawDebug(ctx, camera);
-    }
+    perf.lap(S.night);
+    if (debugGrid) drawDebugGrid(ctx, camera);
 
+    perf.lap(S.debug);
     minimap.ensure(world);
     const mp = { x: px, y: py, heading: player.heading };
     if (miniCanvas && frames % 2 === 0) minimap.drawMini(miniCanvas, mp, MINI_EXTENT);
     if (mapCanvas) minimap.drawFull(mapCanvas, mp);
+    perf.lap(S.minimap);
     placeTimer += frameDt;
     if (placeTimer >= PLACE_INTERVAL) {
       placeTimer = 0;
       updatePlace();
     }
     drawStick(ctx, camera, stick, coarse && input.enabled);
+    perf.lap(S.rest);
+    perf.endFrame(frameDt * 1000);
+    if (perfCanvas && debugGrid && frames % 2 === 0) perf.drawGraph(perfCanvas);
 
     frames++;
     fpsTime += frameDt;
@@ -334,6 +380,9 @@ export function startGame(canvas: HTMLCanvasElement, opts: { controls?: boolean 
         scale: camera.scale,
         chunksLoaded: world.loadedCount,
         treesDrawn: treeHits.length,
+        perf: debugGrid
+          ? { ...perf.summary(), canvasW: canvas.width, canvasH: canvas.height, dpr, experiments: EXPERIMENTS.map((k) => experiments[k]) }
+          : null,
       });
       hudTimer = frames = fpsTime = 0;
     }
@@ -373,6 +422,9 @@ export function startGame(canvas: HTMLCanvasElement, opts: { controls?: boolean 
     },
     setMapCanvas(c) {
       mapCanvas = c;
+    },
+    setPerfCanvas(c) {
+      perfCanvas = c;
     },
     mapToWorld: (px, py) => minimap.fullToWorld(px, py),
     setControlsEnabled(on) {

@@ -8,7 +8,6 @@
 // there) can move freely until clear.
 
 import type { TreeData } from "../lib/loadTrees";
-import type { Camera } from "./camera";
 import { CHUNK_SIZE, chunkOf, type World } from "./world";
 import type { Chunk } from "./worldFormat";
 
@@ -28,8 +27,6 @@ interface Mask {
   /** Tick it was rasterized; incomplete masks are retried every REBUILD ticks. */
   built: number;
   used: number;
-  /** Debug overlay image (G key), built on demand. */
-  debug?: OffscreenCanvas | HTMLCanvasElement;
 }
 
 const REBUILD = 30;
@@ -41,8 +38,12 @@ export class Collision {
 
   constructor(private world: World) {}
 
-  /** Is the world point (x, y) blocked? Unknown ground counts as free. */
+  /**
+   * Is the world point (x, y) blocked? Outside the built region is (the map
+   * ends there); inside it, ground whose chunk isn't loaded yet counts as free.
+   */
   blocked(x: number, y: number): boolean {
+    if (this.world.ready && !this.world.covers(x, y)) return true;
     const cx = chunkOf(x), cy = chunkOf(y);
     const m = this.mask(cx, cy);
     if (!m) return false;
@@ -206,31 +207,7 @@ export class Collision {
     const px = ctx.getImageData(0, 0, N, N).data;
     const cells = prev?.cells ?? new Uint8Array(N * N);
     for (let i = 0; i < N * N; i++) cells[i] = px[i * 4] > 127 ? 1 : 0;
-    return { cells, complete, built: this.tick, used: this.tick }; // debug image rebuilt lazily
-  }
-
-  /** Debug overlay: blocked cells of the masks built so far, tinted red. */
-  drawDebug(ctx: CanvasRenderingContext2D, cam: Camera) {
-    for (const [key, m] of this.masks) {
-      if (!m.debug) {
-        m.debug = makeCanvas(N);
-        const dctx = m.debug.getContext("2d") as CanvasRenderingContext2D;
-        const img = dctx.createImageData(N, N);
-        for (let i = 0; i < N * N; i++) {
-          if (!m.cells[i]) continue;
-          img.data[i * 4] = 220;
-          img.data[i * 4 + 1] = 40;
-          img.data[i * 4 + 2] = 40;
-          img.data[i * 4 + 3] = 110;
-        }
-        dctx.putImageData(img, 0, 0);
-      }
-      const [cx, cy] = key.split(",").map(Number);
-      const x0 = cam.sx(cx * CHUNK_SIZE), y0 = cam.sy((cy + 1) * CHUNK_SIZE);
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(m.debug, x0, y0, CHUNK_SIZE * cam.scale, CHUNK_SIZE * cam.scale);
-      ctx.imageSmoothingEnabled = true;
-    }
+    return { cells, complete, built: this.tick, used: this.tick };
   }
 
   private evict() {

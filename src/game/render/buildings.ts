@@ -9,7 +9,7 @@ import { setChunkTransform, type Camera } from "../camera";
 import type { Building, Chunk } from "../worldFormat";
 import { HEIGHT_FACTOR, visualHeight } from "./geometry";
 
-const WINDOW_MIN_SCALE = 5; // px/m before windows are drawn
+export const WINDOW_MIN_SCALE = 5; // px/m before windows are drawn
 const FLOOR_M = 3.2;
 const OUTLINE = "rgba(70, 52, 36, 0.55)";
 const WINDOW = "#5f7b98";
@@ -63,8 +63,16 @@ export function roofLift(b: Building): number {
 }
 
 export function drawBuilding(ctx: CanvasRenderingContext2D, cam: Camera, dpr: number, c: Chunk, b: Building, alpha: number) {
-  const g = gfxOf(b);
   setChunkTransform(ctx, cam, dpr, c.ox, c.oy);
+  paintBuilding(ctx, b, 1 / cam.scale, cam.scale >= WINDOW_MIN_SCALE, alpha);
+}
+
+/**
+ * Paint building `b` with the chunk-local-meters transform already set on
+ * `ctx`. `lineWidth` is the outline width in meters.
+ */
+export function paintBuilding(ctx: CanvasRenderingContext2D, b: Building, lineWidth: number, windows: boolean, alpha: number) {
+  const g = gfxOf(b);
   ctx.globalAlpha = alpha;
   for (let i = 0; i < 3; i++) {
     const path = g.walls[i];
@@ -72,7 +80,7 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: Camera, dpr: nu
     ctx.fillStyle = g.wallColors[i];
     ctx.fill(path);
   }
-  if (cam.scale >= WINDOW_MIN_SCALE) {
+  if (windows) {
     if (g.windows) {
       ctx.fillStyle = WINDOW;
       ctx.fill(g.windows);
@@ -82,7 +90,7 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: Camera, dpr: nu
       ctx.fill(g.windowsLit);
     }
   }
-  ctx.lineWidth = 1 / cam.scale; // 1 CSS px
+  ctx.lineWidth = lineWidth;
   ctx.lineJoin = "round";
   ctx.strokeStyle = OUTLINE;
   if (g.wallLines) ctx.stroke(g.wallLines);
@@ -155,7 +163,7 @@ function gfxOf(b: Building): Gfx {
   const roof = new Path2D();
   for (const r of b.rings) ring(roof, r, 0, lift);
 
-  const wallBase = pick(WALLS[b.kind] ?? WALLS[0], b.seed);
+  const { wall: wallBase, roof: roofColor } = buildingColors(b);
   const gfx: Gfx = {
     lift,
     walls,
@@ -164,14 +172,19 @@ function gfxOf(b: Building): Gfx {
     windows,
     windowsLit,
     roof,
-    roofColor: pick(ROOFS[b.kind] ?? ROOFS[0], (b.seed * 7.31) % 1),
+    roofColor,
   };
   b.gfx = gfx;
   return gfx;
 }
 
+/** A building's base wall and roof colours (#rrggbb), stable per building. */
+export function buildingColors(b: Building): { wall: string; roof: string } {
+  return { wall: pick(WALLS[b.kind] ?? WALLS[0], b.seed), roof: pick(ROOFS[b.kind] ?? ROOFS[0], (b.seed * 7.31) % 1) };
+}
+
 /** Quad on a wall: edge parameter t ∈ [t0, t1], height offset z ∈ [z0, z1] (local m). */
-function quadTo(p: Path2D, ax: number, ay: number, dx: number, dy: number, t0: number, t1: number, z0: number, z1: number) {
+export function quadTo(p: Path2D, ax: number, ay: number, dx: number, dy: number, t0: number, t1: number, z0: number, z1: number) {
   p.moveTo(ax + dx * t0, ay + dy * t0 + z0);
   p.lineTo(ax + dx * t1, ay + dy * t1 + z0);
   p.lineTo(ax + dx * t1, ay + dy * t1 + z1);
